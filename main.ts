@@ -14,13 +14,45 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-frontend.ts';
 
+// Lumbung build: preflight first, then copy. Every file the site needs must be
+// present before anything is written, so a half-built output never ships.
+const REQUIRED_APP = ['index.html', 'style.css', 'data.js', 'charts.js', 'views.js', 'main.js'];
+const REQUIRED_SHOTS = ['1-overview.jpg', '2-budget.jpg', '3-debts.jpg', '4-overview-phone.jpg'];
+const SHOT_CAP_BYTES = 262144;
+
+function fail(message) {
+  throw new Error(`lumbung build: ${message}`);
+}
+
+function checkPresent(dir, names, label) {
+  for (const name of names) {
+    const path = join(dir, name);
+    if (!existsSync(path)) fail(`missing ${label} file: ${name}`);
+    if (statSync(path).size === 0) fail(`empty ${label} file: ${name}`);
+  }
+}
+
+function checkShots(dir) {
+  for (const name of REQUIRED_SHOTS) {
+    const path = join(dir, name);
+    if (!existsSync(path)) fail(`missing screenshot: ${name}`);
+    const size = statSync(path).size;
+    if (size > SHOT_CAP_BYTES) fail(`screenshot over cap: ${name} is ${size} bytes (max ${SHOT_CAP_BYTES})`);
+  }
+  const extra = readdirSync(dir).filter((f) => !REQUIRED_SHOTS.includes(f));
+  if (extra.length > 0) fail(`unexpected screenshots: ${extra.join(', ')}`);
+}
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+checkPresent(join(here, 'app'), REQUIRED_APP, 'app');
+checkShots(join(here, 'screenshots'));
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'app'), join(out, 'app'), { recursive: true });
@@ -34,3 +66,5 @@ writeFileSync(
   join(out, 'dossier.json'),
   buildDossier(out, { text_max_bytes: 163840, screenshots: { max: 4, max_bytes: 262144 }, app_max_files: 993, app_max_bytes: 16777216 }),
 );
+
+console.log(`lumbung build ok: ${REQUIRED_APP.length} app files, ${REQUIRED_SHOTS.length} screenshots -> ${out}`);
